@@ -6,7 +6,8 @@ import json
 from urllib.parse import parse_qs, urlparse
 
 from fastapi import FastAPI, UploadFile, File, HTTPException
-from fastapi.responses import Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER
@@ -39,6 +40,16 @@ from .services.gemini_summary_service import (
 )
 
 app = FastAPI(title="EduSummarize AI")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 UPLOAD_DIR = Path("uploads")
 UPLOAD_DIR.mkdir(exist_ok=True)
@@ -370,6 +381,29 @@ def get_transcript(lecture_id: str):
         return json.load(file)
 
 
+@app.get("/lectures/{lecture_id}/media")
+def get_lecture_media(lecture_id: str):
+    matching_files = [
+        file for file in UPLOAD_DIR.glob(f"{lecture_id}.*")
+        if file.suffix.lower() in ALLOWED_EXTENSIONS
+        and file.suffix.lower() != ".wav"
+    ]
+    if not matching_files:
+        matching_files = list(UPLOAD_DIR.glob(f"{lecture_id}.wav"))
+    if not matching_files:
+        raise HTTPException(status_code=404, detail="Lecture media not found.")
+
+    media_file = matching_files[0]
+    media_type = {
+        ".mp3": "audio/mpeg",
+        ".wav": "audio/wav",
+        ".mp4": "video/mp4",
+        ".m4a": "audio/mp4",
+        ".webm": "video/webm",
+    }.get(media_file.suffix.lower(), "application/octet-stream")
+    return FileResponse(media_file, media_type=media_type)
+
+
 @app.post("/lectures/{lecture_id}/gemini-summary")
 def gemini_summarize_lecture(lecture_id: str):
     transcript_file = TRANSCRIPT_DIR / f"{lecture_id}.json"
@@ -418,6 +452,21 @@ def gemini_summarize_lecture(lecture_id: str):
         )
 
     return summary_data
+
+
+@app.get("/lectures/{lecture_id}/gemini-summary")
+def get_gemini_summary(lecture_id: str):
+    summary_file = TRANSCRIPT_DIR / f"{lecture_id}_gemini_summary.json"
+    if not summary_file.exists():
+        raise HTTPException(
+            status_code=404,
+            detail="Gemini summary not found. Generate the summary first.",
+        )
+    try:
+        with summary_file.open("r", encoding="utf-8") as file:
+            return json.load(file)
+    except (OSError, json.JSONDecodeError):
+        raise HTTPException(status_code=422, detail="Saved Gemini summary is invalid.")
 
 
 @app.post("/lectures/{lecture_id}/quiz")
@@ -536,6 +585,36 @@ def generate_lecture_flashcards(lecture_id: str):
         )
 
     return flashcards_data
+
+
+@app.get("/lectures/{lecture_id}/quiz")
+def get_lecture_quiz(lecture_id: str):
+    quiz_file = TRANSCRIPT_DIR / f"{lecture_id}_quiz.json"
+    if not quiz_file.exists():
+        raise HTTPException(
+            status_code=404,
+            detail="Quiz not found. Generate the quiz first.",
+        )
+    try:
+        with quiz_file.open("r", encoding="utf-8") as file:
+            return json.load(file)
+    except (OSError, json.JSONDecodeError):
+        raise HTTPException(status_code=422, detail="Saved quiz is invalid.")
+
+
+@app.get("/lectures/{lecture_id}/flashcards")
+def get_lecture_flashcards(lecture_id: str):
+    flashcards_file = TRANSCRIPT_DIR / f"{lecture_id}_flashcards.json"
+    if not flashcards_file.exists():
+        raise HTTPException(
+            status_code=404,
+            detail="Flashcards not found. Generate the flashcards first.",
+        )
+    try:
+        with flashcards_file.open("r", encoding="utf-8") as file:
+            return json.load(file)
+    except (OSError, json.JSONDecodeError):
+        raise HTTPException(status_code=422, detail="Saved flashcards are invalid.")
 
 
 @app.post("/lectures/{lecture_id}/quiz/submit")
